@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#128c7e">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Mis Estados</title>
+<style>
+:root{--g:#128c7e;--gd:#075e54;--bg:#f0f2f5;--c:#fff;--t:#111;--m:#667781;--r:#d93025}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--t);padding-bottom:76px}
+header{background:var(--g);color:#fff;padding:16px;padding-top:max(16px,env(safe-area-inset-top));font-size:20px;font-weight:600}
+header small{display:block;font-size:13px;font-weight:400;opacity:.85;margin-top:2px}
+main{padding:12px;max-width:560px;margin:auto}
+.card{background:var(--c);border-radius:14px;padding:12px;margin-bottom:12px;box-shadow:0 1px 2px #0002}
+.row{display:flex;gap:12px;align-items:center}
+.thumb{width:72px;height:72px;border-radius:10px;object-fit:cover;background:#ddd;flex:none}
+.grow{flex:1;min-width:0}
+.hora{font-size:22px;font-weight:700}
+.m{color:var(--m);font-size:13px}
+button,.btn{font:inherit;border:0;border-radius:10px;padding:10px 14px;background:var(--g);color:#fff;font-weight:600;cursor:pointer}
+button.sec{background:#e7eceb;color:var(--gd)}
+button.red{background:#fbe9e7;color:var(--r)}
+button.sm{padding:6px 10px;font-size:13px}
+button:disabled{opacity:.5}
+.big{width:100%;margin-top:10px;padding:14px;font-size:16px}
+.ok{color:var(--g);font-weight:600}.late{color:var(--r);font-weight:600}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;display:flex;border-top:1px solid #ddd;padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;color:var(--m);border-radius:0;padding:14px 4px;font-size:13px}
+nav button.on{color:var(--g);border-top:3px solid var(--g);padding-top:11px}
+input[type=time],input[type=text]{font:inherit;padding:10px;border:1px solid #ccc;border-radius:10px;width:100%}
+.hidden{display:none}
+.empty{text-align:center;color:var(--m);padding:30px 10px}
+.tip{background:#fff8e1;border-radius:10px;padding:10px;font-size:13px;margin-bottom:12px}
+</style>
+</head>
+<body>
+<header>📲 Mis Estados<small id="fecha"></small></header>
+<main>
+  <section id="v-hoy"></section>
+  <section id="v-cola" class="hidden"></section>
+  <section id="v-horas" class="hidden"></section>
+</main>
+<nav>
+  <button data-v="hoy" class="on">📅<br>Hoy</button>
+  <button data-v="cola">🖼️<br>Imágenes</button>
+  <button data-v="horas">⏰<br>Horarios</button>
+</nav>
+<input type="file" id="file" accept="image/*,video/*" multiple hidden>
+
+<script>
+// ---------- Almacenamiento ----------
+const DB='estados-db';
+const dbp=new Promise((ok,ko)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>r.result.createObjectStore('imgs',{keyPath:'id',autoIncrement:true});r.onsuccess=()=>ok(r.result);r.onerror=()=>ko(r.error)});
+async function tx(mode,fn){const db=await dbp;return new Promise((ok,ko)=>{const t=db.transaction('imgs',mode);const s=t.objectStore('imgs');const q=fn(s);t.oncomplete=()=>ok(q&&q.result);t.onerror=()=>ko(t.error)})}
+const allImgs=async()=>((await tx('readonly',s=>s.getAll()))||[]).sort((a,b)=>a.orden-b.orden);
+const putImg=o=>tx('readwrite',s=>s.put(o));
+const delImg=id=>tx('readwrite',s=>s.delete(id));
+const cfg=()=>JSON.parse(localStorage.getItem('cfg')||'{"horas":["09:00","18:00"],"asig":{},"hecho":{},"avisado":{}}');
+const save=c=>localStorage.setItem('cfg',JSON.stringify(c));
+const hoyKey=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const $=s=>document.querySelector(s);
+const esc=s=>(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const urls=new Map();
+const url=im=>{if(!urls.has(im.id))urls.set(im.id,URL.createObjectURL(im.blob));return urls.get(im.id)};
+
+// ---------- Lógica de asignación diaria ----------
+async function asignar(){
+  const c=cfg(),k=hoyKey(),imgs=await allImgs();
+  c.asig[k]=c.asig[k]||{};c.hecho[k]=c.hecho[k]||{};
+  // limpiar días viejos (>14)
+  for(const d of Object.keys(c.asig)) if(d<k && Object.keys(c.asig).length>14){delete c.asig[d];delete c.hecho[d]}
+  const ids=new Set(imgs.map(i=>i.id));
+  const usadas=new Set(Object.values(c.asig[k]));
+  for(const h of c.horas){
+    const a=c.asig[k][h];
+    if(a && !ids.has(a)) delete c.asig[k][h];
+    if(!c.asig[k][h]){
+      const p=imgs.find(i=>!i.hecha && !usadas.has(i.id));
+      if(p){c.asig[k][h]=p.id;usadas.add(p.id)}
+    }
+  }
+  save(c);return {c,k,imgs};
+}
+
+// ---------- Vistas ----------
+async function renderHoy(){
+  const {c,k,imgs}=await asignar();
+  const now=new Date(),hm=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+  const pend=imgs.filter(i=>!i.hecha).length;
+  let h='';
+  if(!c.horas.length)h+='<div class="empty">Agrega horarios en la pestaña ⏰</div>';
+  if(pend<=3&&imgs.length)h+=`<div class="tip">⚠️ Te quedan <b>${pend}</b> imágenes sin publicar. Sube más en la pestaña 🖼️.</div>`;
+  for(const hora of [...c.horas].sort()){
+    const id=c.asig[k][hora],im=imgs.find(i=>i.id===id),done=c.hecho[k][hora];
+    const est=done?'<span class="ok">✔ Publicada</span>':(hora<=hm?'<span class="late">Toca publicar ahora</span>':'<span class="m">Pendiente</span>');
+    h+=`<div class="card"><div class="row">${im?`<img class="thumb" src="${url(im)}">`:'<div class="thumb"></div>'}<div class="grow"><div class="hora">${hora}</div><div>${im?esc(im.nombre):'Sin imagen en cola'}</div><div>${im?est:''}</div></div></div>
+    ${im&&!done?`<button class="big" onclick="publicar('${hora}')">Publicar en mi Estado</button><div class="row" style="margin-top:8px"><button class="sec sm grow" onclick="marcar('${hora}')">Ya la publiqué</button><button class="sec sm grow" onclick="saltar('${hora}')">Cambiar imagen</button></div>`:''}</div>`;
+  }
+  if(!imgs.length)h+='<div class="empty">Aún no hay imágenes.<br>Ve a 🖼️ y sube las que quieras publicar.</div>';
+  $('#v-hoy').innerHTML=h;
+}
+async function renderCola(){
+  const imgs=(await allImgs());
+  let h='<button class="big" style="margin:0 0 12px" onclick="$(\'#file\').click()">＋ Subir imágenes</button>';
+  const pend=imgs.filter(i=>!i.hecha);
+  h+=`<div class="m" style="margin-bottom:8px">En cola: ${pend.length} · Publicadas: ${imgs.length-pend.length}</div>`;
+  imgs.forEach((im,idx)=>{
+    h+=`<div class="card"><div class="row"><img class="thumb" src="${url(im)}"><div class="grow"><div class="m">${im.hecha?'✔ Publicada':'En cola #'+(pend.indexOf(im)+1)}</div>
+    <input type="text" placeholder="Texto opcional" value="${esc(im.texto)}" onchange="texto(${im.id},this.value)"></div></div>
+    <div class="row" style="margin-top:8px;justify-content:flex-end">
+    <button class="sec sm" onclick="mover(${im.id},-1)">↑</button><button class="sec sm" onclick="mover(${im.id},1)">↓</button>
+    ${im.hecha?`<button class="sec sm" onclick="reusar(${im.id})">Reusar</button>`:''}
+    <button class="red sm" onclick="borrar(${im.id})">Borrar</button></div></div>`;
+  });
+  $('#v-cola').innerHTML=h;
+}
+function renderHoras(){
+  const c=cfg();
+  let h='<div class="card"><b>Horas de publicación (todos los días)</b><div style="margin-top:10px">';
+  c.horas.sort().forEach(x=>h+=`<div class="row" style="margin-bottom:8px"><div class="hora grow">${x}</div><button class="red sm" onclick="quitarHora('${x}')">Quitar</button></div>`);
+  h+=`</div><div class="row"><input type="time" id="nh"><button onclick="addHora()">Agregar</button></div></div>
+  <div class="card"><b>Recordatorios</b><p class="m">WhatsApp no permite publicar Estados solo, así que la app te avisa y tú das un toque. Para que el aviso suene aunque la app esté cerrada, agrégalos a tu calendario:</p>
+  <button class="big" onclick="ics()">📆 Agregar alarmas al calendario</button>
+  <button class="big sec" onclick="notif()">🔔 Activar avisos con la app abierta</button></div>`;
+  $('#v-horas').innerHTML=h;
+}
+function render(){renderHoy();renderCola();renderHoras()}
+
+// ---------- Acciones ----------
+async function addFiles(files){
+  const imgs=await allImgs();let o=imgs.reduce((m,i)=>Math.max(m,i.orden),0);
+  for(const f of files){await putImg({nombre:f.name,blob:f,tipo:f.type,texto:'',hecha:false,orden:++o,add:Date.now()})}
+  render();
+}
+$('#file').onchange=e=>{addFiles([...e.target.files]);e.target.value=''};
+async function getIm(hora){const {c,k,imgs}=await asignar();return {c,k,im:imgs.find(i=>i.id===c.asig[k][hora])}}
+async function publicar(hora){
+  const {c,k,im}=await getIm(hora);if(!im)return;
+  const file=new File([im.blob],im.nombre||'estado.jpg',{type:im.tipo||im.blob.type});
+  const data={files:[file],text:im.texto||''};
+  if(navigator.canShare&&navigator.canShare(data)){
+    try{await navigator.share(data);await cerrar(hora)}catch(e){if(e.name!=='AbortError')alert('No se pudo abrir el menú de compartir: '+e.message)}
+  }else{
+    const a=document.createElement('a');a.href=URL.createObjectURL(im.blob);a.download=im.nombre||'estado.jpg';a.click();
+    alert('Tu navegador no puede compartir directo. Se descargó la imagen: ábrela en WhatsApp > Estados > +');
+  }
+}
+async function cerrar(hora){
+  const {c,k,im}=await getIm(hora);
+  c.hecho[k][hora]=true;save(c);
+  if(im){im.hecha=true;await putImg(im)}
+  render();
+}
+const marcar=h=>cerrar(h);
+async function saltar(hora){
+  const {c,k,im}=await getIm(hora),imgs=await allImgs();
+  const usadas=new Set(Object.values(c.asig[k]));
+  const sig=imgs.find(i=>!i.hecha&&!usadas.has(i.id));
+  if(!sig){alert('No hay otra imagen en cola.');return}
+  c.asig[k][hora]=sig.id;save(c);render();
+}
+async function texto(id,t){const im=(await allImgs()).find(i=>i.id===id);im.texto=t;await putImg(im)}
+async function mover(id,d){
+  const l=await allImgs(),i=l.findIndex(x=>x.id===id),j=i+d;if(j<0||j>=l.length)return;
+  const a=l[i].orden;l[i].orden=l[j].orden;l[j].orden=a;await putImg(l[i]);await putImg(l[j]);render();
+}
+async function borrar(id){if(!confirm('¿Borrar esta imagen?'))return;await delImg(id);urls.delete(id);render()}
+async function reusar(id){const l=await allImgs(),im=l.find(i=>i.id===id);im.hecha=false;im.orden=l.reduce((m,i)=>Math.max(m,i.orden),0)+1;await putImg(im);render()}
+function addHora(){const v=$('#nh').value;if(!v)return;const c=cfg();if(!c.horas.includes(v))c.horas.push(v);save(c);render()}
+function quitarHora(x){const c=cfg();c.horas=c.horas.filter(h=>h!==x);save(c);render()}
+function ics(){
+  const c=cfg(),d=new Date(),ymd=d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0');
+  let s='BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//MisEstados//ES\r\n';
+  c.horas.forEach((h,i)=>{const t=h.replace(':','')+'00';
+    s+=`BEGIN:VEVENT\r\nUID:estado-${i}-${h}@misestados\r\nDTSTAMP:${ymd}T000000\r\nDTSTART:${ymd}T${t}\r\nDURATION:PT15M\r\nRRULE:FREQ=DAILY\r\nSUMMARY:📲 Publicar Estado de WhatsApp\r\nDESCRIPTION:Abre la app Mis Estados y toca Publicar\r\nBEGIN:VALARM\r\nTRIGGER:PT0M\r\nACTION:DISPLAY\r\nDESCRIPTION:Publicar Estado\r\nEND:VALARM\r\nEND:VEVENT\r\n`});
+  s+='END:VCALENDAR';
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type:'text/calendar'}));a.download='estados.ics';a.click();
+}
+async function notif(){
+  if(!('Notification' in window))return alert('Este navegador no soporta avisos.');
+  const p=await Notification.requestPermission();alert(p==='granted'?'Avisos activados (solo con la app abierta).':'Permiso denegado.');
+}
+async function avisar(){
+  if(!('Notification' in window)||Notification.permission!=='granted')return;
+  const c=cfg(),k=hoyKey(),now=new Date(),hm=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+  c.avisado[k]=c.avisado[k]||{};
+  for(const h of c.horas) if(h===hm&&!c.avisado[k][h]){
+    c.avisado[k][h]=true;save(c);
+    const reg=await navigator.serviceWorker.ready;
+    reg.showNotification('📲 Hora de publicar tu Estado',{body:'Toca para abrir y publicar ('+h+')',icon:'icon-192.png',tag:h});
+  }
+}
+setInterval(()=>{avisar();if(!document.hidden)renderHoy()},20000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
+
+// ---------- Navegación / PWA ----------
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
+  ['hoy','cola','horas'].forEach(v=>$('#v-'+v).classList.toggle('hidden',v!==b.dataset.v));
+  render();
+});
+$('#fecha').textContent=new Date().toLocaleDateString('es',{weekday:'long',day:'numeric',month:'long'});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+render();
+</script>
+</body>
+</html>
