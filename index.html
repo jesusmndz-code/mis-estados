@@ -126,10 +126,11 @@ async function renderCola(){
 function renderHoras(){
   const c=cfg();
   let h='<div class="card"><b>Horas de publicación (todos los días)</b><div style="margin-top:10px">';
-  c.horas.sort().forEach(x=>h+=`<div class="row" style="margin-bottom:8px"><div class="hora grow">${x}</div><button class="red sm" onclick="quitarHora('${x}')">Quitar</button></div>`);
+  c.horas.sort().forEach(x=>h+=`<div style="margin-bottom:12px"><div class="row"><div class="hora grow">${x}</div><button class="red sm" onclick="quitarHora('${x}')">Quitar</button></div>
+  <div class="row" style="margin-top:6px"><button class="sm grow" onclick="reloj('${x}')">⏰ Alarma del reloj</button><button class="sec sm grow" onclick="gcal('${x}')">📆 Calendario</button></div></div>`);
   h+=`</div><div class="row"><input type="time" id="nh"><button onclick="addHora()">Agregar</button></div></div>
-  <div class="card"><b>Recordatorios</b><p class="m">WhatsApp no permite publicar Estados solo, así que la app te avisa y tú das un toque. Para que el aviso suene aunque la app esté cerrada, agrégalos a tu calendario:</p>
-  <button class="big" onclick="ics()">📆 Agregar alarmas al calendario</button>
+  <div class="card"><b>Recordatorios</b><p class="m">WhatsApp no permite publicar Estados solo. Para que te avise con la app cerrada, en cada hora toca <b>⏰ Alarma del reloj</b>: se abre la app Reloj con la hora puesta; marca los días que quieras que se repita y guarda. Así suena como una alarma normal.</p>
+  <button class="big sec" onclick="ics()">Descargar archivo .ics (alternativa)</button>
   <button class="big sec" onclick="notif()">🔔 Activar avisos con la app abierta</button></div>`;
   $('#v-horas').innerHTML=h;
 }
@@ -189,11 +190,22 @@ async function borrar(id){if(!confirm('¿Borrar esta imagen?'))return;await delI
 async function reusar(id){const l=await allImgs(),im=l.find(i=>i.id===id);im.hecha=false;im.orden=l.reduce((m,i)=>Math.max(m,i.orden),0)+1;await putImg(im);render()}
 function addHora(){const v=$('#nh').value;if(!v)return;const c=cfg();if(!c.horas.includes(v))c.horas.push(v);save(c);render()}
 function quitarHora(x){const c=cfg();c.horas=c.horas.filter(h=>h!==x);save(c);render()}
+function reloj(h){
+  const [hh,mm]=h.split(':').map(Number);
+  location.href=`intent:#Intent;action=android.intent.action.SET_ALARM;i.android.intent.extra.alarm.HOUR=${hh};i.android.intent.extra.alarm.MINUTES=${mm};S.android.intent.extra.alarm.MESSAGE=${encodeURIComponent('Publicar Estado de WhatsApp')};B.android.intent.extra.alarm.SKIP_UI=false;end`;
+}
+function gcal(h){
+  const d=new Date(),ymd=d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0');
+  const [hh,mm]=h.split(':').map(Number),e=new Date(2000,0,1,hh,mm+15);
+  const t=x=>String(x.getHours()).padStart(2,'0')+String(x.getMinutes()).padStart(2,'0')+'00';
+  const u='https://calendar.google.com/calendar/render?action=TEMPLATE&text='+encodeURIComponent('📲 Publicar Estado de WhatsApp')+'&dates='+ymd+'T'+h.replace(':','')+'00/'+ymd+'T'+t(e)+'&recur='+encodeURIComponent('RRULE:FREQ=DAILY');
+  window.open(u,'_blank');
+}
 function ics(){
   const c=cfg(),d=new Date(),ymd=d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0');
   let s='BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//MisEstados//ES\r\n';
   c.horas.forEach((h,i)=>{const t=h.replace(':','')+'00';
-    s+=`BEGIN:VEVENT\r\nUID:estado-${i}-${h}@misestados\r\nDTSTAMP:${ymd}T000000\r\nDTSTART:${ymd}T${t}\r\nDURATION:PT15M\r\nRRULE:FREQ=DAILY\r\nSUMMARY:📲 Publicar Estado de WhatsApp\r\nDESCRIPTION:Abre la app Mis Estados y toca Publicar\r\nBEGIN:VALARM\r\nTRIGGER:PT0M\r\nACTION:DISPLAY\r\nDESCRIPTION:Publicar Estado\r\nEND:VALARM\r\nEND:VEVENT\r\n`});
+    s+=`BEGIN:VEVENT\r\nUID:estado-${i}-${h}@misestados\r\nDTSTAMP:${ymd}T000000Z\r\nDTSTART:${ymd}T${t}\r\nDURATION:PT15M\r\nRRULE:FREQ=DAILY\r\nSUMMARY:📲 Publicar Estado de WhatsApp\r\nDESCRIPTION:Abre la app Mis Estados y toca Publicar\r\nBEGIN:VALARM\r\nTRIGGER:PT0M\r\nACTION:DISPLAY\r\nDESCRIPTION:Publicar Estado\r\nEND:VALARM\r\nEND:VEVENT\r\n`});
   s+='END:VCALENDAR';
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type:'text/calendar'}));a.download='estados.ics';a.click();
 }
