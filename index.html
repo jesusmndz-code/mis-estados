@@ -32,6 +32,7 @@ nav{position:fixed;bottom:0;left:0;right:0;background:#fff;display:flex;border-t
 nav button{flex:1;background:none;color:var(--m);border-radius:0;padding:14px 4px;font-size:13px}
 nav button.on{color:var(--g);border-top:3px solid var(--g);padding-top:11px}
 input[type=time],input[type=text]{font:inherit;padding:10px;border:1px solid #ccc;border-radius:10px;width:100%}
+textarea{font:inherit;padding:10px;border:1px solid #ccc;border-radius:10px;width:100%;resize:vertical}
 .hidden{display:none}
 .empty{text-align:center;color:var(--m);padding:30px 10px}
 .tip{background:#fff8e1;border-radius:10px;padding:10px;font-size:13px;margin-bottom:12px}
@@ -97,7 +98,7 @@ async function renderHoy(){
   for(const hora of [...c.horas].sort()){
     const id=c.asig[k][hora],im=imgs.find(i=>i.id===id),done=c.hecho[k][hora];
     const est=done?'<span class="ok">✔ Publicada</span>':(hora<=hm?'<span class="late">Toca publicar ahora</span>':'<span class="m">Pendiente</span>');
-    h+=`<div class="card"><div class="row">${im?`<img class="thumb" src="${url(im)}">`:'<div class="thumb"></div>'}<div class="grow"><div class="hora">${hora}</div><div>${im?esc(im.nombre):'Sin imagen en cola'}</div><div>${im?est:''}</div></div></div>
+    h+=`<div class="card"><div class="row">${im?`<img class="thumb" src="${url(im)}">`:'<div class="thumb"></div>'}<div class="grow"><div class="hora">${hora}</div><div>${im?(esc(im.texto)||esc(im.nombre)):'Sin imagen en cola'}</div><div>${im?est:''}</div></div></div>
     ${im&&!done?`<button class="big" onclick="publicar('${hora}')">Publicar en mi Estado</button><div class="row" style="margin-top:8px"><button class="sec sm grow" onclick="marcar('${hora}')">Ya la publiqué</button><button class="sec sm grow" onclick="saltar('${hora}')">Cambiar imagen</button></div>`:''}</div>`;
   }
   if(!imgs.length)h+='<div class="empty">Aún no hay imágenes.<br>Ve a 🖼️ y sube las que quieras publicar.</div>';
@@ -110,8 +111,10 @@ async function renderCola(){
   h+=`<div class="m" style="margin-bottom:8px">En cola: ${pend.length} · Publicadas: ${imgs.length-pend.length}</div>`;
   imgs.forEach((im,idx)=>{
     h+=`<div class="card"><div class="row"><img class="thumb" src="${url(im)}"><div class="grow"><div class="m">${im.hecha?'✔ Publicada':'En cola #'+(pend.indexOf(im)+1)}</div>
-    <input type="text" placeholder="Texto opcional" value="${esc(im.texto)}" onchange="texto(${im.id},this.value)"></div></div>
+    <textarea rows="3" placeholder="Escribe aquí el texto de este Estado (se guarda solo)" oninput="texto(${im.id},this.value)">${esc(im.texto)}</textarea></div></div>
     <div class="row" style="margin-top:8px;justify-content:flex-end">
+    <button class="sm" onclick="compartirId(${im.id})">📤 Compartir</button>
+    <button class="sec sm" onclick="copiar(${im.id})">📋 Copiar texto</button>
     <button class="sec sm" onclick="mover(${im.id},-1)">↑</button><button class="sec sm" onclick="mover(${im.id},1)">↓</button>
     ${im.hecha?`<button class="sec sm" onclick="reusar(${im.id})">Reusar</button>`:''}
     <button class="red sm" onclick="borrar(${im.id})">Borrar</button></div></div>`;
@@ -138,16 +141,28 @@ async function addFiles(files){
 }
 $('#file').onchange=e=>{addFiles([...e.target.files]);e.target.value=''};
 async function getIm(hora){const {c,k,imgs}=await asignar();return {c,k,im:imgs.find(i=>i.id===c.asig[k][hora])}}
-async function publicar(hora){
-  const {c,k,im}=await getIm(hora);if(!im)return;
+async function compartir(im){
   const file=new File([im.blob],im.nombre||'estado.jpg',{type:im.tipo||im.blob.type});
   const data={files:[file],text:im.texto||''};
+  if(im.texto)try{await navigator.clipboard.writeText(im.texto)}catch(e){}
   if(navigator.canShare&&navigator.canShare(data)){
-    try{await navigator.share(data);await cerrar(hora)}catch(e){if(e.name!=='AbortError')alert('No se pudo abrir el menú de compartir: '+e.message)}
-  }else{
-    const a=document.createElement('a');a.href=URL.createObjectURL(im.blob);a.download=im.nombre||'estado.jpg';a.click();
-    alert('Tu navegador no puede compartir directo. Se descargó la imagen: ábrela en WhatsApp > Estados > +');
+    try{await navigator.share(data);return true}catch(e){if(e.name!=='AbortError')alert('No se pudo abrir el menú de compartir: '+e.message);return false}
   }
+  const a=document.createElement('a');a.href=URL.createObjectURL(im.blob);a.download=im.nombre||'estado.jpg';a.click();
+  alert('Tu navegador no puede compartir directo. Se descargó la imagen: ábrela en WhatsApp > Estados > +');
+  return false;
+}
+async function publicar(hora){
+  const {c,k,im}=await getIm(hora);if(!im)return;
+  if(await compartir(im))await cerrar(hora);
+}
+async function compartirId(id){
+  const im=(await allImgs()).find(i=>i.id===id);if(!im)return;
+  if(await compartir(im)){im.hecha=true;await putImg(im);render()}
+}
+async function copiar(id){
+  const im=(await allImgs()).find(i=>i.id===id);
+  try{await navigator.clipboard.writeText(im.texto||'');alert('Texto copiado')}catch(e){alert('No se pudo copiar')}
 }
 async function cerrar(hora){
   const {c,k,im}=await getIm(hora);
