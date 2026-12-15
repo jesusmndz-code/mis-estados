@@ -106,8 +106,8 @@ async function renderHoy(){
   let h='';
   const dow=new Date().getDay(),all=await todas();
   for(const sc of c.secs) if(sc.dias.includes(dow)){
-    const n=all.filter(i=>i.seccion===sc.id&&!i.hecha).length;
-    h+=`<div class="card"><div class="hora">${sc.hora} · ${esc(sc.nombre)}</div><div class="m">Hoy toca · ${n} por publicar</div><button class="big" onclick="irSec('${sc.id}')">Abrir y publicar</button></div>`;
+    const n=all.filter(i=>i.seccion===sc.id).length;
+    h+=`<div class="card"><div class="hora">${sc.hora} · ${esc(sc.nombre)}</div><div class="m">Hoy toca · ${n} publicaciones listas</div><button class="big" onclick="irSec('${sc.id}')">Abrir y publicar</button></div>`;
   }
   if(!c.horas.length)h+='<div class="empty">Agrega horarios en la pestaña ⏰</div>';
   if(pend<=3&&imgs.length)h+=`<div class="tip">⚠️ Te quedan <b>${pend}</b> imágenes sin publicar. Sube más en la pestaña 🖼️.</div>`;
@@ -120,14 +120,16 @@ async function renderHoy(){
   if(!imgs.length)h+='<div class="empty">Aún no hay imágenes.<br>Ve a 🖼️ y sube las que quieras publicar.</div>';
   $('#v-hoy').innerHTML=h;
 }
+function fechaCorta(t){return t?new Date(t).toLocaleDateString('es',{weekday:'short',day:'numeric',month:'short'}):''}
 function cardImg(im,pend){
-  return `<div class="card"><div class="row"><img class="thumb" src="${url(im)}"><div class="grow"><div class="m">${im.hecha?'✔ Publicada':'Por publicar #'+(pend.indexOf(im)+1)}</div>
+  const perm=!!im.seccion;
+  return `<div class="card"><div class="row"><img class="thumb" src="${url(im)}"><div class="grow"><div class="m">${perm?(im.ultima?'✔ Última vez: '+fechaCorta(im.ultima):'Aún no publicada'):(im.hecha?'✔ Publicada':'Por publicar #'+(pend.indexOf(im)+1))}</div>
     <textarea rows="3" placeholder="Escribe aquí el texto de este Estado (se guarda solo)" oninput="texto(${im.id},this.value)">${esc(im.texto)}</textarea></div></div>
     <div class="row" style="margin-top:8px;justify-content:flex-end;flex-wrap:wrap">
     <button class="sm" onclick="compartirId(${im.id})">📤 Compartir</button>
     <button class="sec sm" onclick="copiar(${im.id})">📋 Copiar texto</button>
     <button class="sec sm" onclick="mover(${im.id},-1)">↑</button><button class="sec sm" onclick="mover(${im.id},1)">↓</button>
-    ${im.hecha?`<button class="sec sm" onclick="reusar(${im.id})">Reusar</button>`:''}
+    ${im.hecha&&!perm?`<button class="sec sm" onclick="reusar(${im.id})">Reusar</button>`:''}
     <button class="red sm" onclick="borrar(${im.id})">Borrar</button></div></div>`;
 }
 let secSel=null;
@@ -137,7 +139,7 @@ async function renderSecs(){
   let h='<div class="chips" style="margin-bottom:12px">'+c.secs.map(x=>`<button class="chip ${x.id===secSel?'on':''}" onclick="selSec('${x.id}')">${esc(x.nombre)}</button>`).join('')+'<button class="chip" onclick="nuevaSec()">＋ Nueva</button></div>';
   const sc=c.secs.find(x=>x.id===secSel);
   if(!sc){$('#v-secs').innerHTML=h;return}
-  const imgs=await allImgs(sc.id),pend=imgs.filter(i=>!i.hecha);
+  const imgs=await allImgs(sc.id),pend=imgs;
   h+=`<div class="card"><input type="text" value="${esc(sc.nombre)}" onchange="cfgSec('nombre',this.value)">
   <div class="m" style="margin:10px 0 6px">Días en que te avisa</div>
   <div class="chips">${[1,2,3,4,5,6,0].map(d=>`<button class="chip ${sc.dias.includes(d)?'on':''}" onclick="toggleDia(${d})">${DN[d]}</button>`).join('')}</div>
@@ -145,9 +147,8 @@ async function renderSecs(){
   <div class="row" style="margin-top:10px"><button class="sm grow" onclick="relojSec()">⏰ Alarma del reloj</button><button class="sec sm grow" onclick="gcalSec()">📆 Calendario</button></div>
   <button class="red sm" style="margin-top:10px" onclick="borrarSec()">Eliminar sección</button></div>
   <button class="big" style="margin:0 0 10px" onclick="subir('${sc.id}')">＋ Subir imágenes</button>
-  <div class="m" style="margin-bottom:8px">Por publicar: ${pend.length} · Publicadas: ${imgs.length-pend.length}</div>`;
-  if(pend.length)h+=`<button class="big" style="margin:0 0 10px" onclick="compartirTodas()">📤 Compartir las ${pend.length} juntas</button>`;
-  if(imgs.length>pend.length)h+=`<button class="sec big" style="margin:0 0 12px" onclick="reiniciarSec()">🔄 Volver a poner todas por publicar</button>`;
+  <div class="m" style="margin-bottom:8px">${imgs.length} publicaciones guardadas (nunca se borran solas)</div>`;
+  if(pend.length)h+=`<button class="big" style="margin:0 0 12px" onclick="compartirTodas()">📤 Compartir las ${pend.length} juntas</button>`;
   imgs.forEach(im=>h+=cardImg(im,pend));
   $('#v-secs').innerHTML=h;
 }
@@ -200,7 +201,7 @@ async function publicar(hora){
 }
 async function compartirId(id){
   const im=await getImg(id);if(!im)return;
-  if(await compartir(im)){im.hecha=true;await putImg(im);render()}
+  if(await compartir(im)){if(im.seccion)im.ultima=Date.now();else im.hecha=true;await putImg(im);render()}
 }
 async function copiar(id){
   const im=await getImg(id);
@@ -244,15 +245,14 @@ async function borrarSec(){
   c.secs=c.secs.filter(z=>z.id!==x.id);save(c);secSel=null;render();
 }
 async function compartirTodas(){
-  const pend=(await allImgs(secSel)).filter(i=>!i.hecha);if(!pend.length)return;
+  const pend=await allImgs(secSel);if(!pend.length)return;
   const files=pend.map(im=>new File([im.blob],im.nombre||'estado.jpg',{type:im.tipo||im.blob.type}));
   const data={files};
   if(!(navigator.canShare&&navigator.canShare(data)))return alert('Tu teléfono no permite compartir tantas imágenes juntas. Usa Compartir en cada una.');
   try{await navigator.share(data)}catch(e){if(e.name!=='AbortError')alert('No se pudo compartir: '+e.message);return}
-  for(const im of pend){im.hecha=true;await putImg(im)}
+  for(const im of pend){im.ultima=Date.now();await putImg(im)}
   render();
 }
-async function reiniciarSec(){for(const im of await allImgs(secSel)){im.hecha=false;await putImg(im)}render()}
 function proxFecha(dias){
   const d=new Date();
   for(let i=0;i<8;i++){if(!dias||!dias.length||dias.includes(d.getDay()))break;d.setDate(d.getDate()+1)}
