@@ -32,7 +32,7 @@ button:disabled{opacity:.5}
 nav{position:fixed;bottom:0;left:0;right:0;background:#0d0d20;display:flex;border-top:1px solid #1f6bff;padding-bottom:env(safe-area-inset-bottom)}
 nav button{flex:1;background:none;color:#fff;box-shadow:none;border-radius:0;padding:14px 4px;font-size:13px;opacity:.7}
 nav button.on{opacity:1;border-top:3px solid #ff1744;padding-top:11px;text-shadow:0 0 8px #ff1744}
-input[type=time],input[type=text],textarea{font:inherit;padding:10px;border:1px solid #1f6bff;background:#0b0b1c;color:#fff;border-radius:10px;width:100%}
+input[type=time],input[type=text],input[type=password],textarea{font:inherit;padding:10px;border:1px solid #1f6bff;background:#0b0b1c;color:#fff;border-radius:10px;width:100%}
 textarea::placeholder{color:#9a9cc0}
 textarea{resize:vertical}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
@@ -72,7 +72,7 @@ const DN=['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'],BY=['SU','MO','TU','WE','
 const putImg=o=>tx('readwrite',s=>s.put(o));
 const delImg=id=>tx('readwrite',s=>s.delete(id));
 const cfg=()=>Object.assign({horas:["09:00","18:00"],asig:{},hecho:{},avisado:{},secs:JSON.parse(JSON.stringify(SECS0))},JSON.parse(localStorage.getItem('cfg')||'{}'));
-const save=c=>localStorage.setItem('cfg',JSON.stringify(c));
+const save=c=>{localStorage.setItem('cfg',JSON.stringify(c));programarSync()};
 const hoyKey=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const $=s=>document.querySelector(s);
 const esc=s=>(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -125,6 +125,8 @@ function cardImg(im,pend){
   const perm=!!im.seccion;
   return `<div class="card"><div class="row"><img class="thumb" src="${url(im)}"><div class="grow"><div class="m">${perm?(im.ultima?'✔ Última vez: '+fechaCorta(im.ultima):'Aún no publicada'):(im.hecha?'✔ Publicada':'Por publicar #'+(pend.indexOf(im)+1))}</div>
     <textarea rows="3" placeholder="Escribe aquí el texto de este Estado (se guarda solo)" oninput="texto(${im.id},this.value)">${esc(im.texto)}</textarea></div></div>
+    ${(im.tipo||'').startsWith('video')?'':`<button class="sec sm" style="margin-top:8px;width:100%" onclick="sugerir(${im.id},this)">✨ Sugerir texto</button>`}
+    ${opciones(im.id)}
     <div class="row" style="margin-top:8px;justify-content:flex-end;flex-wrap:wrap">
     <button class="sm" onclick="compartirId(${im.id})">📤 Compartir</button>
     <button class="sec sm" onclick="copiar(${im.id})">📋 Copiar texto</button>
@@ -168,7 +170,11 @@ function renderHoras(){
   h+=`</div><div class="row"><input type="time" id="nh"><button onclick="addHora()">Agregar</button></div></div>
   <div class="card"><b>Recordatorios</b><p class="m">WhatsApp no permite publicar Estados solo. Para que te avise con la app cerrada, en cada hora toca <b>⏰ Alarma del reloj</b>: se abre la app Reloj con la hora puesta; marca los días que quieras que se repita y guarda. Así suena como una alarma normal.</p>
   <button class="big sec" onclick="ics()">Descargar archivo .ics (alternativa)</button>
-  <button class="big sec" onclick="notif()">🔔 Activar avisos con la app abierta</button></div>`;
+  </div>
+  <div class="card"><b>Conexión con tu servidor</b><p class="m">Sirve para las notificaciones con la app cerrada y para sugerir textos.</p>
+  <input type="password" id="clave" placeholder="Tu clave" value="${esc(localStorage.getItem('clave')||'')}" onchange="localStorage.setItem('clave',this.value.trim())">
+  <button class="big" onclick="activarPush()">🔔 Activar notificaciones</button>
+  <div class="m" style="margin-top:8px">${localStorage.getItem('push')?'✔ Notificaciones activadas en este teléfono':'Notificaciones sin activar'}</div></div>`;
   $('#v-horas').innerHTML=h;
 }
 function render(){renderHoy();renderSecs();renderCola();renderHoras()}
@@ -285,11 +291,68 @@ function ics(){
   s+='END:VCALENDAR';
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type:'text/calendar'}));a.download='estados.ics';a.click();
 }
-async function notif(){
-  if(!('Notification' in window))return alert('Este navegador no soporta avisos.');
-  const p=await Notification.requestPermission();alert(p==='granted'?'Avisos activados (solo con la app abierta).':'Permiso denegado.');
+const API='https://n8n-f7bu.srv2120418.hstgr.cloud/webhook/mis-estados/';
+const VAPID='BO3DUpOArLlhMvjOVYH-evUotTQ0Ouz7Hbe3zsEo54HTwAH-GZcCkAD826wDBGg5jqBtsdc02gYrWVAjUNlqeT8';
+async function llamar(ruta,datos){
+  const clave=localStorage.getItem('clave');
+  if(!clave)throw new Error('Escribe primero tu clave en la pestaña ⏰ Horarios.');
+  const r=await fetch(API+ruta,{method:'POST',headers:{'Content-Type':'application/json','X-Clave':clave},body:JSON.stringify(datos)});
+  if(r.status===401||r.status===403)throw new Error('La clave no es correcta.');
+  if(!r.ok)throw new Error('El servidor respondió con error '+r.status+'.');
+  return r.json();
+}
+async function datosAvisos(sub){
+  const c=cfg(),pend=(await allImgs()).some(i=>!i.hecha);
+  return {endpoint:sub.endpoint,tz:Intl.DateTimeFormat().resolvedOptions().timeZone,horas:pend?c.horas:[],secs:c.secs.filter(x=>x.dias.length).map(x=>({nombre:x.nombre,dias:x.dias,hora:x.hora}))};
+}
+async function sincronizar(sub){
+  const d=await datosAvisos(sub);
+  const caja=await caches.open('estados-datos');await caja.put('datos.json',new Response(JSON.stringify(d)));
+  await llamar('avisos',d);
+}
+let syncT;
+function programarSync(){
+  if(!localStorage.getItem('push'))return;
+  clearTimeout(syncT);syncT=setTimeout(async()=>{
+    try{const sub=await (await navigator.serviceWorker.ready).pushManager.getSubscription();if(sub)await sincronizar(sub)}catch(e){console.warn(e)}
+  },1500);
+}
+async function activarPush(){
+  try{
+    if(!('PushManager' in window))return alert('Este navegador no permite notificaciones.');
+    if(await Notification.requestPermission()!=='granted')return alert('Permiso denegado. Actívalo en los ajustes de notificaciones de la app.');
+    const reg=await navigator.serviceWorker.ready;
+    const bytes=Uint8Array.from(atob(VAPID.replace(/-/g,'+').replace(/_/g,'/')+'='),x=>x.charCodeAt(0));
+    const sub=await reg.pushManager.getSubscription()||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});
+    await sincronizar(sub);
+    localStorage.setItem('push','1');render();alert('Notificaciones activadas.');
+  }catch(e){alert('No se pudo activar: '+e.message)}
+}
+const sugs=new Map();
+function opciones(id){
+  const o=sugs.get(id);if(!o)return '';
+  return ['corto','largo','venta'].filter(k=>o[k]).map(k=>`<div class="card" style="margin:8px 0 0"><div class="m">${{corto:'Corto',largo:'Largo',venta:'Para vender'}[k]}</div><div style="white-space:pre-wrap">${esc(o[k])}</div><button class="sm" style="margin-top:6px" onclick="usar(${id},'${k}')">Usar este</button></div>`).join('');
+}
+async function usar(id,k){await texto(id,sugs.get(id)[k]);sugs.delete(id);render()}
+async function achicar(blob){
+  const img=await createImageBitmap(blob),f=Math.min(1,1024/Math.max(img.width,img.height));
+  const cv=document.createElement('canvas');cv.width=Math.round(img.width*f);cv.height=Math.round(img.height*f);
+  const x=cv.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,cv.width,cv.height);x.drawImage(img,0,0,cv.width,cv.height);
+  return cv.toDataURL('image/jpeg',.8).split(',')[1];
+}
+async function sugerir(id,boton){
+  const pista=prompt('¿Alguna pista? (opcional). Ejemplo: cuadro para sala, por encargo','');
+  if(pista===null)return;
+  boton.disabled=true;boton.textContent='Pensando...';
+  try{
+    const im=await getImg(id),sec=cfg().secs.find(x=>x.id===im.seccion);
+    const r=await llamar('texto',{image:await achicar(im.blob),pista,seccion:sec?sec.nombre:''});
+    if(r.error)throw new Error(r.error);
+    sugs.set(id,r);render();
+  }catch(e){alert('No se pudo sugerir: '+e.message);boton.disabled=false;boton.textContent='✨ Sugerir texto'}
 }
 async function avisar(){
+  if(localStorage.getItem('push'))return;
   if(!('Notification' in window)||Notification.permission!=='granted')return;
   const c=cfg(),k=hoyKey(),now=new Date(),hm=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
   c.avisado[k]=c.avisado[k]||{};
@@ -318,6 +381,7 @@ $('#fecha').textContent=new Date().toLocaleDateString('es',{weekday:'long',day:'
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
 render();
+programarSync();
 </script>
 </body>
 </html>
